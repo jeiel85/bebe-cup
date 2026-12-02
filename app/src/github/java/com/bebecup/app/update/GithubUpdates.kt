@@ -151,13 +151,15 @@ object GithubUpdates {
     /**
      * [UpdateWorker]: check, then install without asking when [AutoUpdatePolicy] allows it,
      * otherwise post one notification for the version. [isStopped] = WorkManager stopped the work.
+     * False when GitHub could not be reached (offline, outage), so [UpdateWorker] can retry.
      */
-    suspend fun backgroundCheck(context: Context, isStopped: () -> Boolean) {
+    suspend fun backgroundCheck(context: Context, isStopped: () -> Boolean): Boolean {
         val appContext = context.applicationContext
         restore(appContext)
-        if (busy()) return
-        val manifest = withContext(Dispatchers.IO) { fetchManifest() } ?: return
-        if (!accept(appContext, manifest)) return
+        // The app is already checking, downloading or installing; nothing failed.
+        if (busy()) return true
+        val manifest = withContext(Dispatchers.IO) { fetchManifest() } ?: return false
+        if (!accept(appContext, manifest)) return true
         val prefs = AutoUpdatePrefs(appContext)
         val trySilent = !isStopped() && AutoUpdatePolicy.shouldInstallSilently(
             autoInstall = prefs.autoInstall,
@@ -172,9 +174,11 @@ object GithubUpdates {
         )
         val file = if (trySilent) downloadAndVerify(appContext, manifest) ?: run {
             prefs.addSilentFailure(manifest.versionCode)
+            prefs.recordAutoInstall(System.currentTimeMillis(), manifest.versionName, "받지 못함(다음 확인 때 다시 시도)")
             null
         } else null
         installInBackground(appContext, manifest, file, isStopped)
+        return true
     }
 
     /** Commits [file] without a confirmation if still allowed; otherwise (or with no file) notifies once. */
@@ -190,7 +194,10 @@ object GithubUpdates {
                 // The parent opened the app, turned 자동 설치 off, or the work was stopped while downloading.
                 isStopped() || AppVisibility.visible || !prefs.autoInstall -> Unit
                 commitSession(appContext, file, manifest.versionCode, manifest.versionName, silent = true) -> return
-                else -> prefs.addSilentFailure(manifest.versionCode)
+                else -> {
+                    prefs.addSilentFailure(manifest.versionCode)
+                    prefs.recordAutoInstall(System.currentTimeMillis(), manifest.versionName, "실패(설치를 시작하지 못함)")
+                }
             }
         }
         if (!isStopped()) notifyIfDue(appContext, manifest.versionCode, manifest.versionName)
@@ -330,7 +337,10 @@ object GithubUpdates {
                     apk.inputStream().use { it.copyTo(out) }
                     session.fsync(out)
                 }
-                AutoUpdatePrefs(context).installingVersionCode = versionCode
+                AutoUpdatePrefs(context).apply {
+                    installingSilently = silent
+                    installingVersionCode = versionCode
+                }
                 _status.value = UpdateStatus.Installing(versionName)
                 val result = PendingIntent.getBroadcast(
                     context,
@@ -398,6 +408,7 @@ object GithubUpdates {
                 if (sessionId >= 0) runCatching { appContext.packageManager.packageInstaller.abandonSession(sessionId) }
                 prefs.installingVersionCode = 0
                 prefs.needsConfirmVersionCode = versionCode
+                prefs.recordAutoInstall(System.currentTimeMillis(), versionName, "Android가 확인을 요구해 알림으로 넘김")
                 _status.value = waiting
                 notifyIfDue(appContext, versionCode, versionName)
             }
@@ -413,6 +424,7 @@ object GithubUpdates {
                 prefs.installingVersionCode = 0
                 if (silent) {
                     prefs.addSilentFailure(versionCode)
+                    prefs.recordAutoInstall(System.currentTimeMillis(), versionName, "실패(${installStatusText(status)})")
                     _status.value = waiting
                     notifyIfDue(appContext, versionCode, versionName)
                 } else {
@@ -427,9 +439,12 @@ object GithubUpdates {
         val appContext = context.applicationContext
         val prefs = AutoUpdatePrefs(appContext)
         val installed = prefs.installingVersionCode
+        val silently = prefs.installingSilently
         if (installed != 0) prefs.installingVersionCode = 0
+        if (silently) prefs.installingSilently = false
         File(appContext.cacheDir, UPDATE_DIR).listFiles()?.forEach { it.delete() }
         if (installed == BuildConfig.VERSION_CODE) {
+            if (silently) prefs.recordAutoInstall(System.currentTimeMillis(), BuildConfig.VERSION_NAME, "설치함")
             UpdateNotifier.showUpdated(appContext, BuildConfig.VERSION_NAME)
         } else {
             // Installed some other way: a leftover "새 버전이 나왔어요" is no longer true.

@@ -6,14 +6,17 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.test.core.app.ApplicationProvider
 import com.bebecup.app.data.AppDatabase
 import com.bebecup.app.data.BabyPhoto
+import com.bebecup.app.data.children.ChildEntity
 import com.bebecup.app.data.prefs.BebecupPrefs
 import com.bebecup.app.domain.tournament.TournamentEngine
 import com.bebecup.app.domain.tournament.TournamentSnapshots
 import com.bebecup.app.ui.viewmodel.BabyCupViewModel
 import com.bebecup.app.ui.viewmodel.UiScreen
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Test
@@ -92,5 +95,71 @@ class WorldCupRestoreTest {
         waitUntil { handle.get<IntArray>("tournament") == null }
 
         assertEquals(UiScreen.Dashboard, viewModel.currentScreen)
+    }
+
+    private fun seedChildren(vararg names: String): List<Long> = runBlocking {
+        val dao = AppDatabase.getDatabase(context).childrenDao()
+        names.mapIndexed { i, name -> dao.insertChild(ChildEntity(name = name, createdAtMillis = i.toLong())) }
+    }
+
+    private fun bracketOf(ids: List<Int>) = TournamentSnapshots.encode(TournamentEngine.Snapshot(2, ids, emptyList(), 0, 0))
+
+    @Test
+    fun `with siblings a bracket without a child is forgotten`() {
+        val ids = seedPhotos(2)
+        seedChildren("하린", "도윤")
+        // v0.12.0's "모두" cup saved no child (0).
+        val handle = SavedStateHandle(mapOf("tournament" to bracketOf(ids), "tournament_child" to 0L))
+
+        val viewModel = BabyCupViewModel(ApplicationProvider.getApplicationContext(), handle)
+        waitUntil { handle.get<IntArray>("tournament") == null }
+
+        assertEquals(UiScreen.Dashboard, viewModel.currentScreen)
+    }
+
+    @Test
+    fun `with siblings a bracket of a deleted child is forgotten`() {
+        val ids = seedPhotos(2)
+        val children = seedChildren("하린", "도윤")
+        val handle = SavedStateHandle(mapOf("tournament" to bracketOf(ids), "tournament_child" to children.max() + 100))
+
+        val viewModel = BabyCupViewModel(ApplicationProvider.getApplicationContext(), handle)
+        waitUntil { handle.get<IntArray>("tournament") == null }
+
+        assertEquals(UiScreen.Dashboard, viewModel.currentScreen)
+    }
+
+    @Test
+    fun `with siblings one child's bracket resumes for that child`() {
+        val ids = seedPhotos(2)
+        val children = seedChildren("하린", "도윤")
+        val handle = SavedStateHandle(mapOf("tournament" to bracketOf(ids), "tournament_child" to children[1]))
+
+        val viewModel = BabyCupViewModel(ApplicationProvider.getApplicationContext(), handle)
+        waitUntil { viewModel.currentScreen == UiScreen.WorldCupPlay }
+
+        // The winner is recorded as that child's cup.
+        val match = viewModel.currentMatch!!
+        viewModel.vote(match, match.left)
+        val dao = AppDatabase.getDatabase(context).babyPhotoDao()
+        var records = emptyList<com.bebecup.app.data.TournamentRecord>()
+        waitUntil {
+            records = runBlocking { dao.getAllTournaments().first() }
+            records.isNotEmpty()
+        }
+        assertEquals(children[1], records.single().childId)
+        assertEquals("도윤 이상형 월드컵", records.single().tournamentTitle)
+    }
+
+    @Test
+    fun `with one child a bracket without a child still resumes`() {
+        val ids = seedPhotos(2)
+        seedChildren("하린")
+        val handle = SavedStateHandle(mapOf("tournament" to bracketOf(ids), "tournament_child" to 0L))
+
+        val viewModel = BabyCupViewModel(ApplicationProvider.getApplicationContext(), handle)
+        waitUntil { viewModel.currentScreen == UiScreen.WorldCupPlay }
+
+        assertNotNull(viewModel.currentMatch)
     }
 }

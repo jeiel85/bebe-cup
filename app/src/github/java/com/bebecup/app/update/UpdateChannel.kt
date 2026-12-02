@@ -16,6 +16,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -137,6 +138,23 @@ object UpdateChannel {
             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
         )
+        // What the background check and install did while nobody was looking (otherwise only in logcat).
+        val now = System.currentTimeMillis()
+        val failing = if (backgroundCheck) AutoUpdatePolicy.checkFailingLine(prefs.checkFailingSince, now) else null
+        val lastInstall = if (backgroundCheck && silentPossible) {
+            AutoUpdatePolicy.autoInstallLine(prefs.lastAutoInstallAt, prefs.lastAutoInstallVersion, prefs.lastAutoInstallResult)
+        } else null
+        listOfNotNull(failing, lastInstall).forEach {
+            Text(
+                it,
+                fontSize = 12.sp,
+                lineHeight = 17.sp,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                modifier = Modifier
+                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                    .testTag(if (it === failing) "settings_update_check_failing" else "settings_auto_install_result")
+            )
+        }
     }
 
     fun startUpdate(context: Context) = GithubUpdates.startUpdate(context)

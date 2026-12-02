@@ -1,0 +1,35 @@
+name: Release assets
+
+# Installed apps download from GitHub releases: the face-ID model
+# (face-id-model-v1, pinned size and SHA-256 in FaceIdModelStore) and the GitHub
+# build's update.json (releases/latest). Nothing else would notice if one of
+# them were deleted or `latest` moved to the model's prerelease, so check them
+# every week (a failed scheduled run notifies the repository owner) and when
+# the pinned values or this check change.
+on:
+  schedule:
+    - cron: '17 3 * * 1'
+  workflow_dispatch:
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'app/src/main/java/com/bebecup/app/ai/faceid/FaceIdModelStore.kt'
+      - 'scripts/check_release_assets.py'
+      - '.github/workflows/release-assets.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    env:
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Check face-ID model asset and releases/latest
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/check_release_assets.py --repo "$GITHUB_REPOSITORY"

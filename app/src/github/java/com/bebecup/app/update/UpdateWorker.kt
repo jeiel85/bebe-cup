@@ -15,6 +15,8 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
+import androidx.annotation.VisibleForTesting
+import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -32,27 +34,44 @@ import java.util.concurrent.TimeUnit
  */
 class UpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
-        if (!AutoUpdatePrefs(applicationContext).backgroundCheck) return Result.success()
-        try {
-            GithubUpdates.backgroundCheck(applicationContext) { isStopped }
+        val prefs = AutoUpdatePrefs(applicationContext)
+        if (!prefs.backgroundCheck) return Result.success()
+        val reached = try {
+            check(applicationContext) { isStopped }
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
-            // A background check that fails has nothing to tell the parent; the next period tries again.
             Log.w(TAG, "background update check failed", e)
+            false
         }
-        return Result.success()
+        // 설정 says so once checks have failed for days (AutoUpdatePolicy.checkFailingLine).
+        prefs.recordBackgroundCheck(reached, System.currentTimeMillis())
+        // A passing outage (offline, GitHub down) is retried with backoff; after a few tries the next period does.
+        return if (AutoUpdatePolicy.shouldRetryCheck(reached, runAttemptCount)) {
+            Log.i(TAG, "GitHub not reached (attempt ${runAttemptCount + 1}); retrying later")
+            Result.retry()
+        } else {
+            if (!reached) Log.w(TAG, "GitHub not reached after ${runAttemptCount + 1} attempts; waiting for the next period")
+            Result.success()
+        }
     }
 
-    private companion object {
-        const val TAG = "UpdateWorker"
+    companion object {
+        private const val TAG = "UpdateWorker"
+
+        /** The check itself; tests replace it so no network is needed. True = GitHub answered. */
+        @VisibleForTesting
+        internal var check: suspend (Context, () -> Boolean) -> Boolean = GithubUpdates::backgroundCheck
     }
 }
 
 /** Keeps [UpdateWorker] scheduled to match 설정 "새 버전 확인". */
 object UpdateScheduler {
-    private const val WORK_NAME = "bebecup_github_update"
+    internal const val WORK_NAME = "bebecup_github_update"
 
-    /** Idempotent: KEEP leaves an existing schedule alone, so opening the app often doesn't postpone it. */
+    /**
+     * Idempotent: UPDATE keeps an existing schedule's timing (opening the app often doesn't postpone it)
+     * while giving installs scheduled by an older version the current constraints and backoff.
+     */
     fun sync(context: Context) {
         val workManager = WorkManager.getInstance(context)
         if (!AutoUpdatePrefs(context).backgroundCheck) {
@@ -63,8 +82,10 @@ object UpdateScheduler {
         val request = PeriodicWorkRequestBuilder<UpdateWorker>(12, TimeUnit.HOURS, 1, TimeUnit.HOURS)
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
             .setInitialDelay(1, TimeUnit.HOURS)
+            // GitHub not reached: try again after 30 min, 1 h, 2 h (UpdateWorker.doWork), then the next period.
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.MINUTES)
             .build()
-        workManager.enqueueUniquePeriodicWork(WORK_NAME, ExistingPeriodicWorkPolicy.KEEP, request)
+        workManager.enqueueUniquePeriodicWork(WORK_NAME, ExistingPeriodicWorkPolicy.UPDATE, request)
     }
 }
 

@@ -294,7 +294,7 @@ class BabyCupViewModel(
         buildAiShortlist = BuildAiShortlistUseCase(repository, aiRepository)
         buildRejectedList = BuildRejectedListUseCase(repository, aiRepository)
         childrenDao = database.childrenDao()
-        familyFaces = FamilyFaces(childrenDao, reader = ::faceReaderOrNull)
+        familyFaces = FamilyFaces(childrenDao, reader = ::faceReaderOrNull, isGone = metadataReader::isGone)
 
         if (!prefs.onboardingSeen) currentScreen = UiScreen.Onboarding
 
@@ -1159,6 +1159,12 @@ class BabyCupViewModel(
      * Android may end the app while the family is in another app mid-bracket.
      * Coming back, put them on the match they left, as long as every photo in
      * it still exists; otherwise forget the bracket.
+     *
+     * Siblings never share a bracket ([cupsArePerChild]), so with two or more
+     * children a bracket without a (still existing) child is forgotten too:
+     * one saved by v0.12.0's "모두" cup, or whose child was deleted meanwhile.
+     * The children are read here rather than taken from [children], which the
+     * observer may not have filled yet at this point.
      */
     private fun restoreTournament() {
         val saved = TournamentSnapshots.decode(savedState.get<IntArray>(KEY_TOURNAMENT)) ?: return
@@ -1169,14 +1175,17 @@ class BabyCupViewModel(
             } else {
                 null
             }
-            if (restored == null || currentScreen != UiScreen.Dashboard) {
-                Log.w(TAG, "could not resume the world cup")
+            val familyChildren = childrenDao.getChildren()
+            val childId = savedState.get<Long>(KEY_CHILD)?.takeIf { id -> id > 0 && familyChildren.any { it.id == id } }
+            val siblingsWithoutChild = childId == null && cupsArePerChild(familyChildren.size)
+            if (restored == null || siblingsWithoutChild || currentScreen != UiScreen.Dashboard) {
+                Log.w(TAG, "could not resume the world cup" + if (siblingsWithoutChild) " (no child among siblings)" else "")
                 saveTournament(null)
                 return@launch
             }
             aiTopPickId = savedState.get<Int>(KEY_AI_TOP_PICK)?.takeIf { it > 0 }
             playingMonth = savedState.get<String>(KEY_MONTH)
-            playingChildId = savedState.get<Long>(KEY_CHILD)?.takeIf { it > 0 }
+            playingChildId = childId
             engine = restored
             syncMatchState(restored)
             navigateAsRoot(UiScreen.WorldCupPlay)

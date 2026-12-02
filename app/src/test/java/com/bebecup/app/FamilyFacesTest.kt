@@ -185,4 +185,26 @@ class FamilyFacesTest {
         assertEquals(1, faces.unknownGroups().size)
         assertTrue(dao.observePhotoChildren().first().isEmpty())
     }
+
+    @Test
+    fun `a photo gone from the gallery is not opened again, an unreadable one is`() = runBlocking {
+        val gone = mutableSetOf<String>()
+        faces = FamilyFaces(db.childrenDao(), reader = { reader }, isGone = { it.toString() in gone }, now = { 1_000L })
+        keptPhoto("ok", near(harin))
+        val deleted = keptPhoto("deleted")
+        val locked = keptPhoto("locked")
+        // The fake reader cannot open either of them (null); only one is gone for good.
+        photoFaces.remove(deleted.uriString)
+        photoFaces.remove(locked.uriString)
+        gone += deleted.uriString
+
+        assertEquals(3, faces.identify(faces.keptPhotosToLookAt()))
+        assertEquals(listOf(locked.id), faces.keptPhotosToLookAt().map { it.id })
+        assertTrue(faces.facesIn(deleted.id).isEmpty())
+
+        // Next start: only the unreadable photo is tried again.
+        val readsBefore = reads
+        assertEquals(1, faces.identify(faces.keptPhotosToLookAt()))
+        assertEquals(readsBefore + 1, reads)
+    }
 }

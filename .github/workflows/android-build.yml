@@ -63,7 +63,7 @@ jobs:
           done
           exit 1
 
-      - name: Run release script tests (Play upload, update.json)
+      - name: Run release script tests (Play upload, update.json, release assets)
         run: python3 -m unittest discover -s scripts -p "test_*.py" -v
 
       - name: Upload unit test report

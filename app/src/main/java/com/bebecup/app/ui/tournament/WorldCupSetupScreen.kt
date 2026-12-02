@@ -17,6 +17,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -24,6 +25,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -44,6 +46,9 @@ import com.bebecup.app.ui.components.Illustration
 import com.bebecup.app.ui.components.ScreenHeader
 import com.bebecup.app.ui.viewmodel.BabyCupViewModel
 import com.bebecup.app.ui.viewmodel.UiScreen
+import kotlinx.coroutines.delay
+
+private const val LOADING_SPINNER_DELAY_MILLIS = 300L
 
 /**
  * Pick which photos compete and the bracket size. Entrants are the most
@@ -55,8 +60,16 @@ import com.bebecup.app.ui.viewmodel.UiScreen
 fun WorldCupSetupView(viewModel: BabyCupViewModel, bestPhotos: List<BabyPhoto>) {
     val tournaments by viewModel.tournaments.collectAsState()
     // On a cold start (e.g. from a reminder) whether there are siblings is not known yet.
+    // Usually that takes a moment; a spinner only appears if it doesn't, so a fast device never flickers.
     if (!viewModel.childrenLoaded) {
-        Box(Modifier.fillMaxSize())
+        var slow by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) {
+            delay(LOADING_SPINNER_DELAY_MILLIS)
+            slow = true
+        }
+        Box(Modifier.fillMaxSize().testTag("worldcup_setup_loading"), contentAlignment = Alignment.Center) {
+            if (slow) CircularProgressIndicator()
+        }
         return
     }
     val perChild = viewModel.cupsPerChild

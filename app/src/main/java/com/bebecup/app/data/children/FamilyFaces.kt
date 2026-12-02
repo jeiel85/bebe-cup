@@ -26,6 +26,11 @@ import kotlinx.coroutines.withContext
 class FamilyFaces(
     private val dao: ChildrenDao,
     private val reader: () -> PhotoFaceReader?,
+    /**
+     * Whether a photo that could not be read is definitely gone from the
+     * gallery (only a "not found" counts, as in 보관함's missing-photo card).
+     */
+    private val isGone: suspend (Uri) -> Boolean = { false },
     private val now: () -> Long = System::currentTimeMillis
 ) {
     /**
@@ -44,17 +49,24 @@ class FamilyFaces(
      * Look at [photos] face-ID has not seen with the current model, store their
      * faces and match everything again. Returns how many photos were looked at.
      * Throws [FaceIdUnavailableException] when the model or runtime is missing.
+     *
+     * A photo that cannot be read is tried again next time (its permission may
+     * come back), unless its file is gone: that one is marked as looked at with
+     * no faces, so it is not opened again at every start. Matching runs again
+     * only when some photo's faces were stored.
      */
     suspend fun identify(photos: List<BabyPhoto>, onProgress: (done: Int, total: Int) -> Unit = { _, _ -> }): Int {
         val pending = photos.filter { it.faceIdVersion < VERSION }.distinctBy { it.id }
         if (pending.isEmpty()) return 0
         val faceReader = reader() ?: throw FaceIdUnavailableException("face-ID model is not downloaded")
         var done = 0
+        var stored = 0
         onProgress(0, pending.size)
         for (photo in pending) {
+            val uri = Uri.parse(photo.uriString)
             // Reading a photo is slow and needs no lock; only storing what was found does.
-            val samples = try {
-                faceReader.read(Uri.parse(photo.uriString))
+            val read = try {
+                faceReader.read(uri)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: FaceIdUnavailableException) {
@@ -62,6 +74,12 @@ class FamilyFaces(
             } catch (e: Exception) {
                 // One locked or broken photo must not stop the rest; it is tried again next time.
                 Log.w(TAG, "could not read faces in photo ${photo.id}", e)
+                null
+            }
+            val samples = read ?: if (isGone(uri)) {
+                Log.i(TAG, "photo ${photo.id} is gone from the gallery; not looking at it again")
+                emptyList()
+            } else {
                 null
             }
             if (samples != null) lock.withLock {
@@ -80,11 +98,12 @@ class FamilyFaces(
                     },
                     version = VERSION
                 )
+                stored++
             }
             done++
             onProgress(done, pending.size)
         }
-        rematch()
+        if (stored > 0) rematch()
         return done
     }
 

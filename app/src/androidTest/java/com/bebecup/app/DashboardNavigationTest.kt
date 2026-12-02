@@ -62,6 +62,15 @@ class DashboardNavigationTest {
         }
         composeRule.onNodeWithTag("settings_view").assertIsDisplayed()
         // Below the 아기 정보 card on small screens: scroll to it, then check it shows.
-        composeRule.onNodeWithTag("settings_delete_data_btn").performScrollTo().assertIsDisplayed()
+        // One scroll was not always enough on a slow CI emulator ("component is not displayed"
+        // right after performScrollTo, v0.13.0 tag run): the screen can still be settling,
+        // so scroll again until the button stays in view.
+        val deleteButton = composeRule.onNodeWithTag("settings_delete_data_btn")
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            deleteButton.performScrollTo()
+            composeRule.waitForIdle()
+            runCatching { deleteButton.assertIsDisplayed() }.isSuccess
+        }
+        deleteButton.assertIsDisplayed()
     }
 }

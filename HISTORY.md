@@ -1,5 +1,18 @@
 # History
 
+## 2026-12-03 (하드닝: 형제 대진표 복원·얼굴 구분 재시도·GitHub 업데이트 확인 기록)
+
+- **범위**: 열린 하드닝 이슈 #3 #8 #11 #18 #25 #27 #29 중 코드로 처리할 수 있는 항목. 실기기·실제 사진·제품 결정이 필요한 항목은 이슈 코멘트로 남김.
+- **#29 복원한 대진표의 형제 검사**: `restoreTournament`가 `childrenDao.getChildren()`을 직접 읽고, 아이가 둘 이상인데 저장된 아이가 없거나 지워졌으면 대진표를 버린다. 아이 한 명이면 지금처럼 이어진다. 지워진 아이 id는 더 이상 기록에 남기지 않는다(`WorldCupRestoreTest` 4개 추가).
+- **#29 알림 콜드 스타트 빈 화면**: 월드컵 준비 화면이 아이 목록을 기다리는 동안 0.3초가 지나면 가운데에 진행 표시를 띄운다(빠른 기기는 깜빡임 없음).
+- **#29 `dashboard_navigates_to_settings` 간헐 실패**: v0.13.0 태그 실행은 `DashboardNavigationTest.kt:65`(스크롤 직후 `assertIsDisplayed`)에서 실패. 버튼이 화면에 머물 때까지 다시 스크롤하며 기다린다(앱 코드 변경 없음).
+- **#27 열 수 없는 보관 사진 반복 시도**: `FamilyFaces.identify`가 읽지 못한 사진 중 갤러리에서 확실히 지워진 것(`PhotoMetadataReader.isGone`, 보관함의 "지워진 사진" 카드와 같은 기준)만 "얼굴 없음"으로 표시해 다시 열지 않는다. 권한이 잠시 없는 사진은 지금처럼 다음에 다시 본다. 새로 저장한 얼굴이 없으면 다시 맞추기(rematch)를 건너뛴다.
+- **#27 모델 릴리스 자산 감시**: `scripts/check_release_assets.py` + 매주 도는 `release-assets.yml` — `face-id-model-v1` 모델이 고정된 크기·SHA-256으로 받아지는지, `releases/latest`가 모델 prerelease가 아닌 앱 릴리스이고 `update.json`이 있는지 확인.
+- **#25 업데이트 확인 실패 기록·재시도**: `UpdateWorker`가 GitHub에 닿지 못하면 30분·1시간·2시간 백오프로 3번까지 다시 시도하고, 연속 실패 시작 시각을 남긴다. 이틀 넘게 실패하면 설정에 "N일째 … 확인하지 못하고 있어요"를 보인다. 예약은 `UPDATE` 정책으로 바꿔 예전 버전이 만든 예약도 새 백오프를 받는다(시점은 유지).
+- **#25 자동 설치 결과 표시**: 백그라운드 설치의 결과(설치함 / 받지 못함 / 설치를 시작하지 못함 / Android가 확인 요구 / 설치 실패 사유)를 시각·버전과 함께 저장해 설정에 "자동 설치: 12월 3일 14:05 · 0.14.0 설치함" 한 줄로 보인다.
+- **#25 WorkManager 테스트**: `UpdateWorkerTest`(testGithub) — `TestListenableWorkerBuilder`로 재시도·실패 기록, `TestDriver`로 네트워크 제약·실행·끄면 취소를 고정. 확인 함수는 테스트에서 바꿔 끼워 네트워크를 쓰지 않는다.
+- **이미 해결돼 있던 항목**: #25·#29의 Robolectric android-all 다운로드 실패(PR #30 캐시+재시도).
+
 ## 2026-11-27 (CI: Play 업로드 켜기 — `play` 환경, 수동 점검 워크플로)
 
 - **요청**: EL Studio 앱 전체의 Play 업로드를 CI로(둥지 `jeiel85/doran` PR #103 방식: 환경 `play` + 승인, 태그 자동 실행, dry run).
